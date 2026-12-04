@@ -4,6 +4,8 @@ import time
 import numpy as np
 import tensorflow as tf
 import random
+import matplotlib.pyplot as plt
+import matplotlib.patches as patches
 
 BAUD = 115200
 CLASSES = ["board_1", "board_2"]
@@ -23,17 +25,22 @@ if not port:
     exit()
 
 print(f"Auto-detected Arduino on {port}")
-print("Loading trained CNN model...")
 model = tf.keras.models.load_model("sram_puf_cnn.keras")
 
 ser = serial.Serial(port, BAUD, timeout=2)
-time.sleep(2)  # Wait for Arduino reset
+time.sleep(2)
 
-print(f"\n--- Starting Continuous Re-Authentication for [{EXPECTED_DEVICE}] ---\n")
+# Setup Live Matplotlib Dashboard
+plt.ion()
+fig, (ax_img, ax_plot) = plt.subplots(1, 2, figsize=(11, 5))
+fig.canvas.manager.set_window_title("SRAM PUF Continuous Re-Authentication Monitor")
+
+cycles_hist = []
+conf_hist = []
 
 try:
     cycle = 1
-    while True:
+    while plt.fignum_exists(fig.number):
         nonce = random.randint(1, 254)
         ser.write(f"CHAL:{nonce}\n".encode())
         line = ser.readline().decode().strip()
@@ -43,29 +50,59 @@ try:
             unmasked = np.frombuffer(raw_bytes, dtype=np.uint8) ^ nonce
             full_img = np.unpackbits(unmasked).reshape((64, 64)).astype(np.float32)
 
-            # Extract random 32x32 sub-region for this authentication cycle
+            # Random 32x32 spatial patch
             top = random.randint(0, 32)
             left = random.randint(0, 32)
             patch = full_img[top:top+32, left:left+32].reshape((1, 32, 32, 1))
 
             preds = model.predict(patch, verbose=0)[0]
             pred_idx = np.argmax(preds)
-            confidence = preds[pred_idx]
+            confidence = preds[pred_idx] * 100
             detected_device = CLASSES[pred_idx]
 
-            if detected_device == EXPECTED_DEVICE and confidence >= CONFIDENCE_THRESHOLD:
-                print(f"[Cycle {cycle:02d}] AUTHENTICATED | Device: {detected_device} | Confidence: {confidence*100:.2f}% | Nonce: {nonce:3d} | Patch: ({top:2d},{left:2d})")
-            else:
-                print(f"\n[Cycle {cycle:02d}] ALERT! AUTH FAILED | Detected: {detected_device} ({confidence*100:.2f}%) -> SESSION TERMINATED!")
+            is_valid = (detected_device == EXPECTED_DEVICE) and (preds[pred_idx] >= CONFIDENCE_THRESHOLD)
+            status_color = "green" if is_valid else "red"
+            status_text = f"AUTHENTICATED ({detected_device})" if is_valid else f"ALERT! IMPOSTOR ({detected_device})"
+
+            # Update Terminal
+            print(f"[Cycle {cycle:02d}] {status_text} | Conf: {confidence:.2f}% | Nonce: {nonce}")
+
+            # 1. Update Left Panel: Live 64x64 SRAM PUF + Highlighted 32x32 Patch
+            ax_img.clear()
+            ax_img.imshow(full_img, cmap="gray", interpolation="nearest")
+            rect = patches.Rectangle((left - 0.5, top - 0.5), 32, 32, linewidth=2.5, edgecolor=status_color, facecolor="none")
+            ax_img.add_patch(rect)
+            ax_img.set_title(f"Live SRAM PUF (Port: {port})\nActive 32x32 Patch at ({top},{left}) | Nonce: {nonce}", fontsize=10)
+            ax_img.axis("off")
+
+            # 2. Update Right Panel: Live Confidence History & Status Banner
+            cycles_hist.append(cycle)
+            conf_hist.append(confidence if is_valid else 0.0)
+
+            ax_plot.clear()
+            ax_plot.plot(cycles_hist, conf_hist, marker="o", color=status_color, linewidth=2)
+            ax_plot.axhline(CONFIDENCE_THRESHOLD * 100, color="orange", linestyle="--", label="90% Auth Threshold")
+            ax_plot.set_ylim(-5, 108)
+            ax_plot.set_xlabel("Authentication Cycle")
+            ax_plot.set_ylabel("Legitimate Device Confidence (%)")
+            ax_plot.set_title(f"STATUS: {status_text}", color=status_color, fontweight="bold", fontsize=12)
+            ax_plot.grid(True, linestyle=":", alpha=0.6)
+            ax_plot.legend(loc="lower left")
+
+            plt.tight_layout()
+            plt.pause(0.1)
+
+            if not is_valid:
+                print("\nSESSION TERMINATED DUE TO HARDWARE MISMATCH!")
+                plt.ioff()
+                plt.show()  # Keep red alert screen open for demo!
                 break
-        else:
-            print(f"[Cycle {cycle:02d}] Warning: No valid response from device.")
 
         cycle += 1
-        time.sleep(3)
+        plt.pause(2.9)  # Wait ~3 seconds before next challenge
 
 except serial.SerialException:
-    print("\n[DISCONNECTED] Physical hardware unplugged! Session halted.")
+    print("\n[DISCONNECTED] Physical hardware unplugged!")
 except KeyboardInterrupt:
     print("\nStopped by user.")
 finally:
