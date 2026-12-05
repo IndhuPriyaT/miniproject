@@ -1,0 +1,35 @@
+{
+  "classes": [
+    "board_1",
+    "board_2"
+  ],
+  "train_noise": 0.1,
+  "baseline": {
+    "0.0": 1.0,
+    "0.04": 0.9958333333333333,
+    "0.1": 0.9916666666666667,
+    "0.2": 0.9208333333333333
+  },
+  "cnn": {
+    "0.0": {
+      "accuracy": 1.0,
+      "accepted_at_90": 1.0,
+      "mean_confidence": 0.9992245435714722
+    },
+    "0.04": {
+      "accuracy": 1.0,
+      "accepted_at_90": 1.0,
+      "mean_confidence": 0.9983536005020142
+    },
+    "0.1": {
+      "accuracy": 1.0,
+      "accepted_at_90": 0.9958333333333333,
+      "mean_confidence": 0.9960740208625793
+    },
+    "0.2": {
+      "accuracy": 1.0,
+      "accepted_at_90": 0.9625,
+      "mean_confidence": 0.9899250268936157
+    }
+  }
+}
